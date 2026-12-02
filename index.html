@@ -980,10 +980,11 @@ footer.copy{text-align:center;font-size:11.5px;color:var(--muted);padding-top:8p
     </div>
     <div id="searchBlock" class="view">
     <div class="search">
-      <input id="q" type="search" placeholder="동네·시군구 또는 교회 이름 (예: 화도읍, 분당)" autocomplete="off">
+      <input id="q" type="search" placeholder="말로 찾기: 남양주 화도읍 통합 청년부 교회" autocomplete="off">
       <button class="btn" id="gps" title="내 위치로 찾기">📍</button>
     </div>
     <p id="gpsMsg" class="msg" hidden></p>
+    <p id="nlMsg" class="msg" hidden></p>
     <div class="pair">
       <select class="select" id="sidoSel" aria-label="시·도"></select>
       <select class="select" id="sggSel" aria-label="시·군·구" title="시·도를 먼저 고르세요"></select>
@@ -1654,7 +1655,80 @@ function render(){
   const more=list.length>S.shown?`<button class="btn" id="moreBtn" style="width:100%">더 보기 (${(list.length-S.shown).toLocaleString()}곳 남음)</button>`:"";
   $("list").innerHTML=off+(list.length?list.slice(0,S.shown).map(card).join("")+more:`<div class="empty"><strong>이 조건에 맞는 등록 교회가 없어요</strong>주께로에 등록된 교회만 안내합니다.<br>지역이나 조건을 넓혀 보시거나, 알고 계신 바른 교회를 ‘등록’ 탭에서 신청해 주세요.</div>`);
 }
-$("q").oninput=e=>{S.q=e.target.value.trim();render()};
+// ---------- 말로 찾기 (문장을 알아듣고 조건으로 바꿔 줍니다 · 인터넷·AI 비용 없이 휴대폰 안에서 처리) ----------
+const NL_TAG={"주차":"주차","주일학교":"주일학교","어린이":"주일학교","아이":"주일학교","아이들":"주일학교","유치부":"주일학교","청년":"청년부","청년부":"청년부","대학부":"청년부","새벽":"새벽예배","새벽기도":"새벽예배","새벽예배":"새벽예배","수요":"수요예배","수요예배":"수요예배","어르신":"노인부","노인":"노인부","장애":"장애인부서","장애인":"장애인부서","외국인":"외국인예배","영어예배":"외국인예배"};
+const NL_SLOT={"오전":"am","오후":"pm","저녁":"pm"};
+const NL_DENOM={"기장":"한국기독교장로회","감리교":"기독교대한감리회","감리회":"기독교대한감리회","구세군":"한국구세군","성공회":"대한성공회","나사렛":"대한기독교나사렛성결회"};
+const NL_NEAR=/(근처|주변|가까운|가까이|가장가까운|내위치)/;
+const NL_JOSA=/(에서|에서도|으로|이랑|하고|있는|있고|되는|되고|하는|가능한|이|가|은|는|을|를|에|의|도|랑|와|과)$/;
+const NL_SKIP=/^(교회|교회를|교회좀|좀|찾아|찾아줘|찾아주세요|알려|알려줘|알려주세요|추천|추천해줘|보여줘|어디|있나요|있어요|좋은|건강한|바른|우리|저희|동네|곳|데)$/;
+function nlDenom(t){
+  if(NL_DENOM[t])return NL_DENOM[t];
+  const ds=Object.keys((S.cnt||{}).denom||{});
+  return ds.find(d=>d===t||d==="예장"+t||(t.length>=2&&d.startsWith("예장")&&d.slice(2)===t))||"";
+}
+function nlSgg(t,sido){
+  const keys=Object.keys((S.cnt||{}).sgg||{}).map(k=>k.split("|"));
+  const base=t.replace(/(시|군|구)$/,"");if(base.length<2&&!/(시|군|구)$/.test(t))return null;
+  const hit=keys.filter(([a,b])=>b&&(!sido||a===sido)&&(b===t||b.split(" ").some(p=>p===t||p.replace(/(시|군|구)$/,"")===base)));
+  const names=[...new Set(hit.map(([,b])=>b))];
+  if(names.length===1){const sidos=[...new Set(hit.map(([a])=>a))];return {region:names[0],sido:sidos.length===1?sidos[0]:sido}}
+  if(names.length>1)return {q:t};
+  return null;
+}
+function parseNL(text){
+  const raw=text.trim();const out={sido:"",region:"",denom:"",tags:[],slot:"",q:"",near:false,heard:[]};
+  if(!raw)return out;
+  if(NL_NEAR.test(raw.replace(/\s/g,""))){out.near=true;out.heard.push("내 주변")}
+  const toks=raw.replace(/[?!.,~]/g," ").split(/\s+/).filter(Boolean);
+  const rest=[];
+  for(let t0 of toks){
+    let t=t0;for(let i=0;i<2;i++){const s=t.replace(NL_JOSA,"");if(s.length>=2)t=s}
+    if(NL_SKIP.test(t)||NL_SKIP.test(t0)||NL_NEAR.test(t))continue;
+    const sd=normSido(t);
+    if(!out.sido&&SIDO.includes(sd)&&(t.length<=4||/(도|시)$/.test(t))&&!/(구|군|읍|면|동|리)$/.test(t)){out.sido=sd;continue}
+    const tg=NL_TAG[t]||NL_TAG[t.replace(/(부|예배)$/,"")];
+    if(tg){if(!out.tags.includes(tg))out.tags.push(tg);continue}
+    if(NL_SLOT[t]){out.slot=NL_SLOT[t];continue}
+    const dn=(t==="기장"&&out.sido==="부산")?"":nlDenom(t);if(dn&&!out.denom){out.denom=dn;continue}
+    rest.push(t);
+  }
+  for(const t of rest){
+    if(!out.region&&/(시|군|구)$/.test(t)||(!out.region&&!/(읍|면|동|리|가|로|길|교회)$/.test(t))){
+      const g=nlSgg(t,out.sido);
+      if(g&&g.region){out.region=g.region;if(g.sido)out.sido=g.sido;continue}
+      if(g&&g.q&&!out.q){out.q=g.q;continue}
+    }
+    if(/(읍|면|동|리|가|로|길)$/.test(t)||/.교회$/.test(t)){out.q=t;continue}
+  }
+  if(out.sido)out.heard.push(out.sido);
+  if(out.region)out.heard.push(out.region);
+  if(out.q)out.heard.push(out.q);
+  if(out.denom)out.heard.push(out.denom);
+  if(out.slot)out.heard.push(SLOTS.find(s=>s[0]===out.slot)[1]);
+  out.tags.forEach(t=>out.heard.push(t));
+  return out;
+}
+// 한 단어(예: 화도읍, 분당)는 예전처럼 바로 찾고, 띄어 쓴 문장은 알아들은 조건으로 바꿉니다.
+function applyNL(text){
+  const msg=$("nlMsg");
+  if(!/\s/.test(text.trim())){S.q=text.trim();if(S.nl){S.nl=null;msg.hidden=true}render();return}
+  const p=parseNL(text);
+  if(!p.heard.length){S.q=text.trim();msg.hidden=true;render();return}
+  if(p.near){S.nl=null;msg.hidden=true;$("q").value="";S.q="";setMode("near");toast("내 주변 교회를 지도로 보여 드릴게요");return}
+  S.sido=p.sido;S.region=p.region;S.denom=p.denom;S.q=p.q;S.slot=p.slot;S.tags=new Set(p.tags);S.shown=30;
+  let note="";
+  if((p.tags.length||p.slot)&&!filtered().length){
+    S.tags=new Set();S.slot="";
+    note=`<br><small>‘${esc([...p.tags,p.slot?SLOTS.find(s=>s[0]===p.slot)[1]:""].filter(Boolean).join(", "))}’ 정보는 아직 교회가 직접 입력한 곳이 적어서, 이 조건은 빼고 보여 드려요.</small>`;
+  }
+  S.nl=p;
+  msg.innerHTML=`🙂 이렇게 알아들었어요: <b>${p.heard.map(esc).join(" · ")}</b>${note}`;msg.hidden=false;
+  render();
+}
+let nlT;
+$("q").oninput=e=>{const v=e.target.value;clearTimeout(nlT);if(!/\s/.test(v.trim())){applyNL(v);return}nlT=setTimeout(()=>applyNL(v),450)};
+$("q").onkeydown=e=>{if(e.key==="Enter"){clearTimeout(nlT);applyNL(e.target.value);e.target.blur()}};
 $("sidoSel").onchange=e=>{S.sido=e.target.value;S.region="";render()};
 $("sggSel").onchange=e=>{S.region=e.target.value;render()};
 $("denomSel").onchange=e=>{S.denom=e.target.value;render()};
