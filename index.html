@@ -749,7 +749,12 @@ h2.sec{font-size:19px;font-weight:700;margin:0}
 .modebar button{margin-left:auto}
 /* controls */
 .search{display:flex;gap:8px}
-.search input{flex:1;min-width:0;font:15px var(--f-body);padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink)}
+.qwrap{position:relative;flex:1;min-width:0;display:flex}
+.mic{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:40px;height:40px;border:0;border-radius:50%;background:transparent;color:var(--ink);display:grid;place-items:center;cursor:pointer}
+.mic svg{width:22px;height:22px}
+.mic.on{background:#e5484d;color:#fff;animation:micp 1.2s ease-in-out infinite}
+@keyframes micp{0%,100%{box-shadow:0 0 0 0 rgba(229,72,77,.5)}50%{box-shadow:0 0 0 8px rgba(229,72,77,0)}}
+.search input{flex:1;min-width:0;width:100%;font:15px var(--f-body);padding:12px 48px 12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink)}
 input:focus,select:focus,textarea:focus{outline:2px solid var(--lamp);outline-offset:1px}
 .btn{font:500 14px var(--f-body);border-radius:12px;padding:11px 14px;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer;white-space:nowrap}
 .btn:focus-visible,.chip:focus-visible,.tab:focus-visible{outline:2px solid var(--lamp);outline-offset:2px}
@@ -980,7 +985,7 @@ footer.copy{text-align:center;font-size:11.5px;color:var(--muted);padding-top:8p
     </div>
     <div id="searchBlock" class="view">
     <div class="search">
-      <input id="q" type="search" placeholder="말로 찾기: 남양주 화도읍 통합 청년부 교회" autocomplete="off">
+      <div class="qwrap"><input id="q" type="search" placeholder="말로 찾기: 남양주 화도읍 통합 청년부 교회" autocomplete="off"><button class="mic" id="micBtn" type="button" aria-label="말로 찾기 (음성)" title="마이크를 누르고 말씀하세요" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v4"/></svg></button></div>
       <button class="btn" id="gps" title="내 위치로 찾기">📍</button>
     </div>
     <p id="gpsMsg" class="msg" hidden></p>
@@ -1729,6 +1734,24 @@ function applyNL(text){
 let nlT;
 $("q").oninput=e=>{const v=e.target.value;clearTimeout(nlT);if(!/\s/.test(v.trim())){applyNL(v);return}nlT=setTimeout(()=>applyNL(v),450)};
 $("q").onkeydown=e=>{if(e.key==="Enter"){clearTimeout(nlT);applyNL(e.target.value);e.target.blur()}};
+
+// ---------- 마이크로 말로 찾기 (휴대폰의 음성 인식 사용) ----------
+(function(){
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;const btn=$("micBtn");
+  if(!SR||!btn)return;btn.hidden=false;
+  let rec=null;
+  const stop=()=>{btn.classList.remove("on");btn.setAttribute("aria-pressed","false");rec=null};
+  btn.onclick=()=>{
+    if(rec){rec.stop();return}
+    rec=new SR();rec.lang="ko-KR";rec.interimResults=true;rec.maxAlternatives=1;
+    btn.classList.add("on");btn.setAttribute("aria-pressed","true");
+    $("q").value="";$("q").placeholder="듣고 있어요… 예: 남양주 화도읍 통합 교회";
+    rec.onresult=e=>{let t="";for(const r of e.results)t+=r[0].transcript;$("q").value=t;if(e.results[e.results.length-1].isFinal){clearTimeout(nlT);applyNL(t)}};
+    rec.onerror=e=>{toast(e.error==="not-allowed"||e.error==="service-not-allowed"?"마이크 사용을 허용해 주세요 (설정 → 앱 → 권한)":e.error==="no-speech"?"말씀이 들리지 않았어요. 다시 눌러 주세요":"음성 인식이 잘 안 됐어요. 다시 시도해 주세요")};
+    rec.onend=()=>{$("q").placeholder="말로 찾기: 남양주 화도읍 통합 청년부 교회";stop()};
+    try{rec.start()}catch(_){stop()}
+  };
+})();
 $("sidoSel").onchange=e=>{S.sido=e.target.value;S.region="";render()};
 $("sggSel").onchange=e=>{S.region=e.target.value;render()};
 $("denomSel").onchange=e=>{S.denom=e.target.value;render()};
